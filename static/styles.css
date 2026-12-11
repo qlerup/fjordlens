@@ -4418,7 +4418,6 @@ body.detail-open .detail-panel {
 /* Hide non-relevant chrome when viewing Settings */
 body.view-settings .topbar,
 body.view-settings .content-header,
-body.view-settings #statusBar,
 body.view-settings #emptyState,
 body.view-settings .gallery-grid { display: none !important; }
 
@@ -4936,8 +4935,8 @@ body.moment-player-open .mobile-bottom-nav { display: none !important; }
   }
 }
 
-/* Hide status bar on all non-library views */
-body:not(.view-timeline) #statusBar { display: none !important; }
+/* Keep global action messages out of the gallery layout. */
+#statusBar { display: none !important; }
 
 /* Mapper view: hide top-right stats cards for now */
 body.view-mapper .content-header .stats { display: none !important; }
