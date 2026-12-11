@@ -28,13 +28,35 @@ def overlaps(left, right):
 
 
 class MediaActivity:
-    def __init__(self, connect, process_start):
+    def __init__(self, connect, process_start, update_gate=None):
+        self.update_gate = update_gate
+        self.gated_tokens = set()
+        self.gated_lock = threading.Lock()
         self.connect = connect
         self.process_start = process_start
         self.pending = {}
         self.pending_lock = threading.RLock()
 
     def acquire(self, kind, rels, folders=()):
+        if kind != 'processing' or self.update_gate is None:
+            return self._acquire(kind, rels, folders)
+        from update_gate import UpdateBusy
+        try:
+            self.update_gate.enter()
+        except UpdateBusy:
+            return None
+        token = None
+        try:
+            token = self._acquire(kind, rels, folders)
+            if token:
+                with self.gated_lock:
+                    self.gated_tokens.add(token)
+            return token
+        finally:
+            if not token:
+                self.update_gate.leave()
+
+    def _acquire(self, kind, rels, folders):
         files = set(filter(None, map(canonical, rels)))
         folders = set(filter(None, map(canonical, folders)))
         token = uuid.uuid4().hex
@@ -66,6 +88,11 @@ class MediaActivity:
         with closing(self.connect()) as conn:
             conn.execute('DELETE FROM media_activity WHERE token=?', (token,))
             conn.commit()
+
+        with self.gated_lock:
+            if token in self.gated_tokens:
+                self.gated_tokens.remove(token)
+                self.update_gate.leave()
 
     def queue(self, rel):
         key = canonical(rel)

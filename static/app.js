@@ -1176,6 +1176,7 @@ const I18N = {
     app_update_state: 'Status',
     app_update_phase_label: 'Aktuel fase',
     app_update_phase_idle: 'Klar',
+    app_update_phase_queued: 'I kø – venter på upload og efterbehandling',
     app_update_phase_preparing: 'Forbereder opdatering',
     app_update_phase_cleanup: 'Rydder Docker-plads',
     app_update_phase_fetching: 'Henter ny kode',
@@ -2075,6 +2076,7 @@ const I18N = {
     app_update_state: 'Status',
     app_update_phase_label: 'Current phase',
     app_update_phase_idle: 'Ready',
+    app_update_phase_queued: 'Queued – waiting for uploads and processing',
     app_update_phase_preparing: 'Preparing update',
     app_update_phase_cleanup: 'Cleaning Docker space',
     app_update_phase_fetching: 'Fetching new code',
@@ -8736,14 +8738,23 @@ let directUploadPostprocessUiActive = false;
 let mapperDiskSyncWatcherTimer = null;
 let mapperDiskSyncWatcherBusy = false;
 
-async function setUploadTransferState(active) {
+async function setUploadTransferState(active, newBatch = false) {
   try {
-    await fetch('/api/upload/transfer-state', {
+    const response = await fetch('/api/upload/transfer-state', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active: !!active }),
+      body: JSON.stringify({ active: !!active, new_batch: newBatch }),
     });
-  } catch {}
+    if (newBatch && !response.ok) {
+      const data = await response.json().catch(() => ({}));
+      window.alert(data.error || 'Upload er midlertidigt utilgængelig. Vent 5–10 minutter, og prøv igen.');
+      return false;
+    }
+    return response.ok;
+  } catch {
+    if (newBatch) window.alert('Kan ikke kontakte FjordLens. Vent 5–10 minutter, og prøv igen.');
+    return false;
+  }
 }
 
 function startUploadTransferHeartbeat() {
@@ -9888,6 +9899,7 @@ async function uploadFiles(fileList, options = {}) {
     if (split.blocked.length) showBlockedUploadFiles(split.blocked);
     return { ok: false, queued: 0 };
   }
+  if (!await setUploadTransferState(true, true)) return { ok: false, queued: 0 };
   const destination = (options && options.destination) ? String(options.destination) : '';
   const subdir = (options && Object.prototype.hasOwnProperty.call(options, 'subdir')) ? String(options.subdir || '') : null;
   const totalSize = files.reduce((s,f)=>s+ (f.size||0), 0);

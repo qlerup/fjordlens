@@ -1,3 +1,5 @@
+from contextlib import ExitStack
+from update_gate import maintenance
 import json
 import os
 import re
@@ -34,6 +36,7 @@ except Exception:
 STATE_PATH = STATE_DIR / "update_state.json"
 LOG_PATH = STATE_DIR / "update.log"
 LOCK = threading.RLock()
+JOB_LOCK = threading.Lock()
 RUNNING_PROCESS: Optional[subprocess.Popen] = None
 
 
@@ -119,7 +122,7 @@ def write_json(path: Path, data: Dict[str, Any]) -> None:
 def read_state() -> Dict[str, Any]:
     state = normalize_state(read_json(STATE_PATH, default_state()))
     with LOCK:
-        running = bool(RUNNING_PROCESS and RUNNING_PROCESS.poll() is None)
+        running = JOB_LOCK.locked()
     if running:
         state["running"] = True
         state["status"] = "running"
@@ -326,7 +329,22 @@ def run_update_job(job_id: str, cleanup: bool, branch: str) -> None:
     returncode = 1
     error = ""
     phase = "preparing"
+    gate = ExitStack()
     try:
+        def waiting():
+            update_state({"phase": "queued", "phase_progress": 0})
+            append_log("Opdatering i kø – venter på upload og efterbehandling")
+        gate.enter_context(maintenance(APP_DIR / ".fjordlens-update", waiting))
+        # Compose talks to the host daemon. Resolve /repo to the daemon's
+        # bind source so standalone updates recreate the same web gate mount.
+        if APP_DIR == Path("/repo"):
+            source = cmd_output(["docker", "inspect", "--format",
+                                 '{{range .Mounts}}{{if eq .Destination "/repo"}}{{.Source}}{{end}}{{end}}',
+                                 "fjordlens-updater"], timeout=10)
+            if not Path(source).is_absolute():
+                raise RuntimeError("Kunne ikke finde FjordLens-installationens placering.")
+            env["APP_REPO_DIR"] = source
+        update_state({"phase": phase, "phase_progress": UPDATE_PHASE_PROGRESS[phase]})
         proc = subprocess.Popen(
             cmd,
             cwd=str(APP_DIR),
@@ -355,6 +373,7 @@ def run_update_job(job_id: str, cleanup: bool, branch: str) -> None:
         error = str(exc)
         append_log(f"[{now_iso()}] ERROR: {error}")
     finally:
+        gate.close()
         with LOCK:
             RUNNING_PROCESS = None
 
@@ -390,8 +409,20 @@ def start_update(cleanup: bool) -> tuple[Dict[str, Any], int]:
 
     branch = str(info.get("branch") or DEFAULT_BRANCH or "").strip()
     job_id = f"upd-{int(time.time())}-{uuid.uuid4().hex[:8]}"
-    thread = threading.Thread(target=run_update_job, args=(job_id, cleanup, branch), daemon=True)
-    thread.start()
+    if not JOB_LOCK.acquire(blocking=False):
+        return {"ok": False, "error": "Opdateringen er allerede i kø eller i gang."}, 409
+
+    def run():
+        try:
+            run_update_job(job_id, cleanup, branch)
+        finally:
+            JOB_LOCK.release()
+
+    try:
+        threading.Thread(target=run, daemon=True).start()
+    except Exception:
+        JOB_LOCK.release()
+        raise
     time.sleep(0.1)
     state = read_state()
     state["log"] = tail_log()

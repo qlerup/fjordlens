@@ -125,14 +125,23 @@ let shareDownloadFallbackIndex = 0;
 let shareDownloadController = null;
 let shareDownloadBusy = false;
 
-async function setShareUploadTransferState(active) {
+async function setShareUploadTransferState(active, newBatch = false) {
   try {
-    await fetch(`/api/share/${encodeURIComponent(state.token)}/upload/transfer-state`, {
+    const response = await fetch(`/api/share/${encodeURIComponent(state.token)}/upload/transfer-state`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ active: !!active }),
+      body: JSON.stringify({ active: !!active, new_batch: newBatch }),
     });
-  } catch {}
+    if (newBatch && !response.ok) {
+      const data = await response.json().catch(() => ({}));
+      window.alert(data.error || 'Upload er midlertidigt utilgængelig. Vent 5–10 minutter, og prøv igen.');
+      return false;
+    }
+    return response.ok;
+  } catch {
+    if (newBatch) window.alert('Kan ikke kontakte FjordLens. Vent 5–10 minutter, og prøv igen.');
+    return false;
+  }
 }
 
 function startShareUploadTransferHeartbeat() {
@@ -2224,6 +2233,10 @@ async function runUpload(preselectedFiles = null) {
   try {
     const res = await fetch(`/api/share/${encodeURIComponent(state.token)}/info`, { cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
+    if ([502, 503, 504].includes(res.status)) {
+      window.alert('FjordLens er midlertidigt utilgængelig. Vent 5–10 minutter, og prøv igen.');
+      return;
+    }
     if (res.status === 401) {
       applyAuthRequirements(data || {});
       showStatus(t('auth_required'), 'err');
@@ -2295,6 +2308,7 @@ async function runUpload(preselectedFiles = null) {
   let saved=0, failed=0;
   let firstUploadError = '';
   if (!hasTusClient()) { showStatus('TUS klient mangler. Genindl\u00e6s siden.', 'err'); return; }
+  if (!await setShareUploadTransferState(true, true)) return;
   showUploadWarningModal();
   startShareUploadProgress(uploadFiles);
   startShareUploadTransferHeartbeat();

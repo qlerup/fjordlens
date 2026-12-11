@@ -13,7 +13,7 @@ function setup(Upload) {
     applyShareUploadFileTypes(){},renderShareBlockedTypes(){},
     splitShareFilesByAllowed:files=>({allowed:files,blocked:[]}),
     showUploadWarningModal(){},startShareUploadProgress(){},startShareUploadTransferHeartbeat(){},
-    setShareUploadTransferState:async()=>{},markShareUploadCurrentFile(){},
+    setShareUploadTransferState:async()=>true,markShareUploadCurrentFile(){},
     updateShareUploadProgress(){},finishShareUploadFile(){},stopShareUploadTransferHeartbeat:async()=>{},
     finishShareUploadProgress(){},closeUploadWarningModal(){},startShareUploadPostprocess:async()=>{},loadPhotos:async()=>{},
   });
@@ -117,3 +117,15 @@ for (const outcome of ['success', 'file-error', 'postprocess-error']) {
     assert.equal(shown,outcome==='success'?1:0);
   });
 }
+
+test('maintenance rejection displays retry time before uploading any bytes', async()=>{
+  const {ctx}=setup(class Upload {constructor(){assert.fail('unexpected upload');}});
+  vm.runInContext(source.slice(source.indexOf('async function setShareUploadTransferState'),source.indexOf('function startShareUploadTransferHeartbeat')),ctx);
+  const notices=[];
+  ctx.window.alert=message=>notices.push(message);
+  ctx.fetch=async url=>url.endsWith('/info')
+    ? {ok:true,status:200,json:async()=>({ok:true,can_upload:true})}
+    : {ok:false,status:503,json:async()=>({error:'Vent 5–10 minutter, og prøv igen.'})};
+  await ctx.runUpload([{name:'video.mov',size:10}]);
+  assert.deepEqual(notices,['Vent 5–10 minutter, og prøv igen.']);
+});

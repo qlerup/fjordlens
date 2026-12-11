@@ -24,6 +24,7 @@ services:
       FJORDLENS_MEMORY_GUARD: ${FJORDLENS_MEMORY_GUARD:-0}
       FJORDLENS_MEMORY_SERVICE: fjordlens
       PHOTO_DIR: /photos
+      FJORDLENS_GATE_DIR: /update-gate
       DATA_DIR: /data
       UPLOAD_DIR: /uploads
       THUMB_DIR: /thumbs
@@ -69,6 +70,7 @@ services:
       fjordlens-convert:
         condition: service_healthy
     volumes:
+      - "${APP_REPO_DIR:-.}/.fjordlens-update:/update-gate"
       - "${PHOTO_DIR:-/tmp/fjordlens-unused-library}:/photos:ro"
       - "${DATA_DIR:-/volume1/docker/fjordlens/data}:/data"
       - "${UPLOADS_HOST_DIR:-/volume1/docker/fjordlens/data/uploads}:/uploads"

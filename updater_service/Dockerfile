@@ -9,6 +9,7 @@ RUN apk add --no-cache \
     git
 
 WORKDIR /service
+COPY update_gate.py /service/update_gate.py
 COPY updater_service/app.py /service/app.py
 COPY updater_service/memory_governor.py /service/memory_governor.py
 

@@ -23,7 +23,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Optional, Tuple
 
-from flask import has_request_context, Flask, jsonify, render_template, request, send_from_directory, redirect, url_for, make_response, session, send_file
+from update_gate import UpdateBusy, UploadGate
+from flask import g, has_request_context, Flask, jsonify, render_template, request, send_from_directory, redirect, url_for, make_response, session, send_file
 from flask_login import (
     LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 )
@@ -52,7 +53,8 @@ processing_failures = FailureTracker(
 WEB_MEMORY = MemoryBudget("fjordlens")
 import folder_index
 from media_activity import MediaActivity, canonical as _media_canonical, overlaps as _media_overlaps
-media_activity = MediaActivity(lambda: get_conn(), folder_index._process_start)
+upload_gate = UploadGate(os.environ.get("FJORDLENS_GATE_DIR") or Path(os.environ.get("DATA_DIR", "/data")) / "update-gate")
+media_activity = MediaActivity(lambda: get_conn(), folder_index._process_start, upload_gate)
 import reverse_geocoder as rg
 import place_names
 import pycountry
@@ -3141,6 +3143,12 @@ def _cleanup_upload_transfer_active_locked(now_ts: Optional[float] = None) -> No
 def _set_upload_transfer_active(uploaded_by: str, active: bool) -> None:
     user = str(uploaded_by or "").strip() or "__unknown__"
     with UPLOAD_TRANSFER_LOCK:
+        if has_request_context():
+            body = request.get_json(silent=True) or {}
+            key = user
+            if request.endpoint == "api_share_upload_transfer_state":
+                key = f"share:{request.view_args['token']}:{_share_visitor_id(create=True)}"
+            upload_gate.transfer(key, active, UPLOAD_TRANSFER_TTL_SEC, new=bool(body.get("new_batch")))
         _cleanup_upload_transfer_active_locked()
         if active:
             UPLOAD_TRANSFER_ACTIVE_BY_USER[user] = time.time() + UPLOAD_TRANSFER_TTL_SEC
@@ -6289,6 +6297,32 @@ def _perm_allows(perm: Optional[str], required: str) -> bool:
     a = order.get(str(perm or "").strip().lower(), 0)
     b = order.get(str(required or "").strip().lower(), 0)
     return a >= b
+
+
+UPDATE_UPLOAD_MESSAGE = "FjordLens skal opdateres. Upload er midlertidigt lukket. Vent 5–10 minutter, og prøv igen."
+
+
+@app.errorhandler(UpdateBusy)
+def update_blocks_upload(_error):
+    return jsonify(ok=False, code="update_in_progress", error=UPDATE_UPLOAD_MESSAGE), 503, {"Retry-After": "300"}
+
+
+@app.before_request
+def guard_upload_request():
+    if request.endpoint in {
+        "api_upload", "api_share_upload", "api_client_upload",
+        "api_upload_tus_create", "api_share_tus_create", "api_upload_tus_file",
+        "api_share_tus_file", "api_upload_tus_file_override", "api_share_tus_file_override",
+        "api_upload_transfer_state", "api_share_upload_transfer_state", "api_client_upload_transfer_state",
+    } and request.method in {"POST", "PATCH"}:
+        upload_gate.enter()
+        g.upload_gate_held = True
+
+
+@app.teardown_request
+def release_upload_request(_error):
+    if g.pop("upload_gate_held", False):
+        upload_gate.leave()
 
 
 @app.before_request
@@ -14445,6 +14479,7 @@ def _faces_index_coverage() -> Dict[str, int]:
     return counts
 
 
+@upload_gate.background()
 def _index_faces_worker(all_photos: bool = False):
     global faces_counts, last_faces_result
     try:
@@ -15340,7 +15375,17 @@ def _start_direct_upload_postprocess(rel_paths: list[str]) -> bool:
                 DIRECT_UPLOAD_POSTPROCESS_ACTIVE_RELS.clear()
 
     try:
-        threading.Thread(target=run, daemon=True).start()
+        upload_gate.enter()
+        def gated_run():
+            try:
+                run()
+            finally:
+                upload_gate.leave()
+        try:
+            threading.Thread(target=gated_run, daemon=True).start()
+        except Exception:
+            upload_gate.leave()
+            raise
         return True
     except Exception as e:
         with DIRECT_UPLOAD_POSTPROCESS_ACTIVE_LOCK:
@@ -15364,6 +15409,7 @@ def _start_direct_upload_postprocess(rel_paths: list[str]) -> bool:
         return False
 
 
+@upload_gate.background()
 def _sync_upload_folder_from_disk(
     folder: Optional[str],
     *,
@@ -18239,6 +18285,7 @@ def api_share_upload(token: str):
     if _share_requires_visitor_name(share) and not uploader_name:
         return jsonify({"ok": False, "name_required": True, "error": "Navn er pÃ¥krÃ¦vet"}), 401
     uploader_label = uploader_name or "Share-bruger"
+    upload_gate.check_batch(f"share:{token}:{_share_visitor_id(create=True)}")
     share_context = _share_upload_log_context(share, uploader_label)
 
     # Store physical files under internal originals root, mirroring user uploads
@@ -18351,6 +18398,7 @@ def api_share_tus_create(token: str):
         return jsonify({"ok": False, "error": "Upload ikke tilladt"}), 403, _tus_headers()
 
     uploader_label = _share_get_visitor_name(share) or "Share-bruger"
+    upload_gate.check_batch(f"share:{token}:{_share_visitor_id(create=True)}")
     share_context = _share_upload_log_context(share, uploader_label)
 
     try:
@@ -18428,6 +18476,7 @@ def api_share_tus_create(token: str):
         "created_at": now_iso(),
     }
     _tus_store_meta(upload_id, upload_meta)
+    upload_gate.transfer("tus:" + upload_id, True, UPLOAD_TRANSFER_TTL_SEC, admitted=True)
 
     try:
         log_event("share_upload_start", **share_context, upload_id=upload_id, filename=filename, upload_length=upload_length, transfer="tus")
@@ -18533,6 +18582,7 @@ def api_share_tus_file(token: str, upload_id: str):
     total_length = int(meta.get("upload_length") or 0)
     meta["upload_offset"] = new_offset
     _tus_store_meta(upload_id, meta)
+    upload_gate.transfer("tus:" + upload_id, new_offset < total_length, UPLOAD_TRANSFER_TTL_SEC, admitted=True)
 
     if total_length > 0 and new_offset >= total_length:
         target_dir = Path(str(meta.get("target_dir") or ""))
@@ -19132,6 +19182,7 @@ def api_client_upload():
         return jsonify({"ok": False, "error": "Ingen mappe valgt for denne enhed endnu"}), 400
 
     client_label = f"client:{client['name']}#{client['id']}"
+    upload_gate.check_batch(client_label)
     batch_active = _is_upload_transfer_active(client_label)
     if batch_active:
         _set_upload_transfer_active(client_label, True)
@@ -21595,6 +21646,7 @@ def _embed_one_photo(photo_id: int, rel_path: str) -> bool:
     return True
 
 
+@upload_gate.background()
 def _embed_missing_photos(stop_event=None) -> Dict[str, Any]:
     global ai_running, ai_counts, last_ai_result
     ai_running = True
@@ -21714,6 +21766,7 @@ def _describe_one_photo(photo_id: int, rel_path: str) -> bool:
     return _describe_one_photo_light(photo_id, rel_path)
 
 
+@upload_gate.background()
 def _describe_missing_photos(stop_event=None, include_existing: bool = False) -> Dict[str, Any]:
     global ai_desc_running, ai_desc_counts, last_ai_desc_result
     ai_desc_running = True
@@ -25617,6 +25670,7 @@ def _bulk_conversion_missing_rows(rows, suffix: str, progress=None, existing_out
     return missing, len(rows) - len(missing)
 
 
+@upload_gate.background()
 def _convert_existing_heic(stop_event=None) -> Dict[str, Any]:
     global heic_convert_progress
     heic_convert_progress = {"phase": "checking", "total": 0, "processed": 0, "errors": 0, "skipped": 0}
@@ -25779,6 +25833,7 @@ last_raw_convert_result: Optional[Dict[str, Any]] = None
 raw_convert_progress: Optional[Dict[str, Any]] = None
 
 
+@upload_gate.background()
 def _convert_existing_raw(stop_event=None) -> Dict[str, Any]:
     global raw_convert_progress
     raw_convert_progress = {"phase": "checking", "total": 0, "processed": 0, "errors": 0, "skipped": 0}
@@ -25907,6 +25962,7 @@ def api_raw_convert_existing_status():
     return jsonify(_bulk_conversion_job("raw").status())
 
 
+@upload_gate.background()
 def _convert_existing_mov(stop_event=None) -> Dict[str, Any]:
     global mov_convert_progress
     mov_convert_progress = {"phase": "checking", "total": 0, "processed": 0, "errors": 0, "skipped": 0}
@@ -26147,6 +26203,7 @@ def api_upload_tus_create():
     if fb:
         return jsonify(fb[0]), fb[1], _tus_headers()
 
+    upload_gate.check_batch(str(current_user.username))
     try:
         TUS_TMP_DIR.mkdir(parents=True, exist_ok=True)
     except Exception:
@@ -26228,6 +26285,7 @@ def api_upload_tus_create():
         "created_at": now_iso(),
     }
     _tus_store_meta(upload_id, upload_meta)
+    upload_gate.transfer("tus:" + upload_id, True, UPLOAD_TRANSFER_TTL_SEC, admitted=True)
 
     try:
         log_event("upload_tus_created", upload_id=upload_id, filename=filename, destination=destination, subdir=subdir, upload_length=upload_length)
@@ -26320,6 +26378,7 @@ def api_upload_tus_file(upload_id: str):
     total_length = int(meta.get("upload_length") or 0)
     meta["upload_offset"] = new_offset
     _tus_store_meta(upload_id, meta)
+    upload_gate.transfer("tus:" + upload_id, new_offset < total_length, UPLOAD_TRANSFER_TTL_SEC, admitted=True)
 
     if total_length > 0 and new_offset >= total_length:
         target_dir = Path(str(meta.get("target_dir") or ""))
@@ -26398,6 +26457,7 @@ def api_upload():
     if not current_user.is_authenticated:
         return jsonify({"ok": False, "error": "Unauthorized"}), 401
     # Direct uploads: create only the specific target directory when needed
+    upload_gate.check_batch(str(current_user.username))
     destination = get_upload_destination()
     destination_override = str(request.form.get("destination") or "").strip().lower()
     if destination_override:
