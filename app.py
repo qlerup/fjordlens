@@ -24180,6 +24180,63 @@ def _photo_rows_for_ids(ids: Iterable[int]) -> list[sqlite3.Row]:
     return [by_id[photo_id] for photo_id in ordered_ids if photo_id in by_id]
 
 
+def _viewer_original_path(row: sqlite3.Row) -> Optional[Path]:
+    """Resolve the actual source, never the display or transcoded fallback."""
+    rel = str(row["rel_path"] or "").replace("\\", "/")
+    if not rel or rel.startswith("/") or ".." in Path(rel).parts:
+        return None
+    try:
+        metadata = json.loads(row["metadata_json"] or "{}")
+    except (ValueError, TypeError):
+        metadata = {}
+    metadata = metadata if isinstance(metadata, dict) else {}
+    conversion = metadata.get("conversion")
+    conversion = conversion if isinstance(conversion, dict) else {}
+    source = str(conversion.get("from_rel_path") or metadata.get("converted_from_rel") or rel).replace("\\", "/")
+    kind, tail = _upload_storage_tail(rel)
+    extensions = VIDEO_EXTS if Path(tail).suffix.lower() in VIDEO_EXTS else IMAGE_EXTS
+    if kind == "converted" and source == rel:
+        # Legacy conversions may only have a mirrored filename. A Live Photo
+        # can have an image and a movie with the same stem.
+        original_ext = _normalize_ext_for_conversion(conversion.get("from_ext") or metadata.get("converted_from_ext"))
+        matches = [
+            p for p in _uploads_original_candidates(rel)
+            if p.suffix.lower() in extensions and (not original_ext or p.suffix.lower() == original_ext)
+        ]
+        if len(matches) != 1 or matches[0].is_symlink():
+            return None
+        source = _upload_path_to_rel(matches[0])
+
+    if (not source or source.startswith("/") or ".." in Path(source).parts
+            or source.startswith("uploads/converted/") or Path(source).suffix.lower() not in extensions
+            or not _is_rel_path_allowed_for_current_user(source)):
+        return None
+    if source.startswith("uploads/"):
+        root, name = UPLOAD_DIR, source[len("uploads/"):]
+    else:
+        root, name = PHOTO_DIR, source
+    path = _safe_sync_child(root, name)
+    if not path or path != root.resolve() / name or not path.is_file():
+        return None
+    return path
+
+
+@app.get("/api/photos/<int:photo_id>/original")
+@login_required
+def api_viewer_original(photo_id: int):
+    with closing(get_conn()) as conn:
+        row = conn.execute(
+            "SELECT rel_path, metadata_json, captured_at FROM photos WHERE id=?", (photo_id,)
+        ).fetchone()
+        if not row or not _is_rel_path_allowed_for_current_user(row["rel_path"], conn):
+            return ("Not found", 404)
+    path = _viewer_original_path(row)
+    if path is None:
+        return ("Original not found", 404)
+    response = send_file(path, as_attachment=True, download_name=path.name)
+    return _mark_download_response(response, _row_capture_header(row, path))
+
+
 @app.route("/api/photos/download/<int:photo_id>")
 def api_photo_download(photo_id: int):
     """Download a single photo as attachment.

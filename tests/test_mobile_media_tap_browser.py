@@ -85,16 +85,22 @@ class MobileMediaTapBrowserTests(unittest.TestCase):
     def test_viewer_icons_and_original_download_follow_the_current_file(self):
         self.setup_cards('timeline')
         page = self.page
-        page.evaluate("""async () => {
+        page.route('**/api/photos/1/original', lambda route: route.fulfill(
+            headers={'Content-Disposition': 'attachment; filename="original.heic"'},
+            content_type='image/heic', body=b'original bytes'))
+        page.evaluate("""() => {
+            window.shared = [];
+            navigator.canShare = ({files}) => files.length === 1;
+            navigator.share = async ({files: [file]}) => {
+                shared.push([file.name, file.type, await file.text()]);
+            };
             document.getElementById('fjordDesignStylesheet').media = 'all';
             state.currentUser = {role: 'user', allowed_folders: [
                 {folder_path: 'uploads/Album', permission: 'edit'},
                 {folder_path: 'uploads/Album/Shared', permission: 'upload'},
             ]};
             state.items[0].rel_path = 'uploads/originals/Album/photo.jpg';
-            // A blob keeps the download local even when it bypasses page routing.
-            const original = await fetch("/test/thumb.jpg").then(response => response.blob());
-            state.items[0].download_url = URL.createObjectURL(original);
+            state.items[0].download_url = '/test/converted.jpg';
             state.items[1].rel_path = 'uploads/originals/Album/Shared/video.mp4';
             openViewer(0);
         }""")
@@ -108,17 +114,16 @@ class MobileMediaTapBrowserTests(unittest.TestCase):
             self.assertGreaterEqual(min(box['width'], box['height']), 44)
             self.assertTrue(0 < (390 - box['x'] - box['width'] if right else box['x']) <= 24)
             self.assertTrue(0 < (844 - box['y'] - box['height'] if bottom else box['y']) <= 24)
-        with page.expect_download() as download:
-            save.tap()
-        self.assertEqual(download.value.suggested_filename, 'photo.jpg')
-        self.assertEqual(download.value.path().read_bytes(), self.jpeg)
+        save.tap()
+        page.wait_for_function('shared.length === 1')
+        self.assertEqual(page.evaluate('shared[0]'), ['original.heic', 'image/heic', 'original bytes'])
         page.touchscreen.tap(185, 390)
         page.wait_for_function("getComputedStyle(els.viewerOpenOrig).opacity === '0'")
         page.touchscreen.tap(185, 390)
         page.keyboard.press('ArrowRight')
         page.wait_for_function('state.selectedIndex === 1 && !viewerTransitionRunning')
         self.assertFalse(page.locator('#viewerDelete').is_visible())
-        self.assertEqual(save.get_attribute('download'), 'video.mp4')
+        self.assertEqual(save.get_attribute('href'), '/api/photos/2/original')
         page.set_viewport_size({'width': 844, 'height': 390})
         self.assertLessEqual(save.bounding_box()['y'] + 48, 390 - 58)
         page.locator('#viewerInfoMediaBtn').tap()
@@ -163,3 +168,57 @@ class MobileMediaTapBrowserTests(unittest.TestCase):
         self.assertEqual(requests, [{'photo_ids': [1]}, {'photo_ids': [1]}])
         self.assertTrue(page.evaluate('state.mapperSelectedPhotoIds.has(2)'))
         self.assertFalse(page.evaluate('state.items.some(item => item.id === 1)'))
+
+    def test_slow_save_reuses_original_and_cancellation_does_not_download(self):
+        self.setup_cards('timeline')
+        page = self.page
+        downloads = []
+        calls = []
+        page.on('download', lambda download: downloads.append(download))
+
+        def original(route):
+            calls.append(route.request.url)
+            route.fulfill(headers={'Content-Disposition': 'attachment; filename="original.jpg"'},
+                          content_type='image/jpeg', body=self.jpeg)
+
+        page.route('**/api/photos/1/original', original)
+        page.evaluate("""() => {
+            window.attempts = 0;
+            navigator.canShare = () => true;
+            navigator.share = async () => {
+                if (++attempts === 1) throw new DOMException('Tap expired', 'NotAllowedError');
+                throw new DOMException('Cancelled', 'AbortError');
+            };
+            openViewer(0);
+            toggleViewerControls(true);
+        }""")
+        save = page.locator('#viewerOpenOrig')
+        save.tap()
+        page.wait_for_function("els.viewerSaveStatus.textContent.includes('igen')")
+        save.tap()
+        page.wait_for_function('attempts === 2 && !els.viewerSaveStatus.textContent')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(downloads, [])
+        page.evaluate('navigator.canShare = () => false')
+        with page.expect_download() as download:
+            save.tap()
+        self.assertEqual(download.value.suggested_filename, 'original.jpg')
+        self.assertEqual(download.value.path().read_bytes(), self.jpeg)
+
+    def test_missing_original_never_shares_preview_or_login_page(self):
+        self.setup_cards('timeline')
+        page = self.page
+        page.route('**/api/photos/1/original', lambda route: route.fulfill(
+            content_type='text/html', body='Login'))
+        page.evaluate("""() => {
+            window.attempts = 0;
+            navigator.canShare = () => true;
+            navigator.share = () => { attempts++; };
+            openViewer(0);
+            toggleViewerControls(true);
+        }""")
+        page.locator('#viewerOpenOrig').tap()
+        page.wait_for_function("els.viewerSaveStatus.textContent.includes('kunne ikke')")
+        self.assertEqual(page.evaluate('attempts'), 0)
+        page.locator('#viewerClose').tap()
+        self.assertEqual(page.locator('#viewerSaveStatus').text_content(), '')

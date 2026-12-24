@@ -3417,7 +3417,7 @@ body.viewer-scroll-lock {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-#viewer .viewer-action { display: none; }
+#viewer .viewer-action, #viewerSaveStatus { display: none; }
 #viewerDeleteDialog {
   width: min(360px, calc(100vw - 32px));
   box-sizing: border-box;
@@ -4263,10 +4263,27 @@ body.detail-open .detail-panel {
   #viewer #viewerInfoMediaBtn, #viewer #viewerDelete { left: var(--viewer-left); }
   #viewer #viewerFaceBoxToggleBtn { left: calc(var(--viewer-left) + 56px); }
   #viewer #viewerClose, #viewer #viewerOpenOrig { right: var(--viewer-right); }
-  #viewer .viewer-action { bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+  #viewer { --viewer-actions-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+  #viewer .viewer-action { bottom: var(--viewer-actions-bottom); }
   /* Leave the native video scrubber and volume controls unobstructed. */
-  #viewer.viewer-video .viewer-action {
-    bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(58px, 18vh, 96px));
+  #viewer.viewer-video {
+    --viewer-actions-bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(58px, 18vh, 96px));
+  }
+  #viewer.viewer-controls-visible #viewerSaveStatus:not(:empty) {
+    display: block;
+    position: absolute;
+    z-index: 5;
+    bottom: calc(var(--viewer-actions-bottom) + 6px);
+    right: calc(var(--viewer-right) + 56px);
+    max-width: min(320px, calc(100% - var(--viewer-left) - var(--viewer-right) - 112px));
+    box-sizing: border-box;
+    background: rgba(17,26,32,.92);
+    border-radius: 14px;
+    color: #fff;
+    padding: 9px 13px;
+    font-size: .875rem;
+    line-height: 1.35;
+    pointer-events: none;
   }
   #viewer #viewerDelete { color: #ffaba7; }
   #viewer.viewer-controls-visible .viewer-icon,

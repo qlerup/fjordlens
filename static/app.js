@@ -359,6 +359,7 @@ const els = {
   viewerInfoMediaBtn: document.getElementById("viewerInfoMediaBtn"),
   viewerFaceBoxToggleBtn: document.getElementById("viewerFaceBoxToggleBtn"),
   viewerOpenOrig: document.getElementById("viewerOpenOrig"),
+  viewerSaveStatus: document.getElementById("viewerSaveStatus"),
   viewerDelete: document.getElementById("viewerDelete"),
   viewerDeleteDialog: document.getElementById("viewerDeleteDialog"),
   similarModal: document.getElementById("similarModal"),
@@ -1401,7 +1402,11 @@ const I18N = {
     mapper_ctx_select: 'V\u00e6lg',
     mapper_ctx_rename: 'Omd\u00f8b',
     mapper_ctx_delete: 'Slet',
-    viewer_save: 'Gem',
+    viewer_save: 'Gem original i Fotos',
+    viewer_preparing: 'Henter original…',
+    viewer_save_ready: 'Tryk på Gem igen for at åbne delingsmenuen.',
+    viewer_save_failed: 'Originalen kunne ikke hentes.',
+    viewer_save_file: 'Kan ikke deles. Tryk på Gem igen for at hente originalfilen.',
     viewer_delete_photo: 'Slet billedet?',
     viewer_delete_video: 'Slet videoen?',
     viewer_delete_warning: 'Det kan ikke fortrydes.',
@@ -2307,7 +2312,11 @@ const I18N = {
     mapper_ctx_select: 'Select',
     mapper_ctx_rename: 'Rename',
     mapper_ctx_delete: 'Delete',
-    viewer_save: 'Save',
+    viewer_save: 'Save original to Photos',
+    viewer_preparing: 'Fetching original…',
+    viewer_save_ready: 'Tap Save again to open the share sheet.',
+    viewer_save_failed: 'Could not retrieve the original.',
+    viewer_save_file: 'Sharing unavailable. Tap Save again to download the original file.',
     viewer_delete_photo: 'Delete photo?',
     viewer_delete_video: 'Delete video?',
     viewer_delete_warning: 'This cannot be undone.',
@@ -8304,8 +8313,12 @@ function openViewer(index, preview = null) {
 
   // Keep panel + info icon anchored to the active media.
   try { positionViewerInfoPanel(); positionViewerInfoTrigger(); } catch {}
-  els.viewerOpenOrig.href = it.download_url || it.original_url;
-  els.viewerOpenOrig.download = it.filename || '';
+  resetViewerSave();
+  const id = Number(it.id);
+  const hasOriginalId = Number.isSafeInteger(id) && id > 0;
+  els.viewerOpenOrig.classList.toggle('hidden', !hasOriginalId);
+  if (hasOriginalId) els.viewerOpenOrig.href = `/api/photos/${id}/original`;
+  else els.viewerOpenOrig.removeAttribute('href');
   els.viewerOpenOrig.title = tr('viewer_save');
   els.viewerOpenOrig.setAttribute('aria-label', els.viewerOpenOrig.title);
   els.viewerDelete.title = tr('mapper_ctx_delete');
@@ -8316,6 +8329,7 @@ function openViewer(index, preview = null) {
 }
 function closeViewer() {
   if (!els.viewer) return;
+  resetViewerSave();
   viewerZoom.reset();
   viewerTransitionRunning = false;
   viewerPendingStep = 0;
@@ -18160,6 +18174,81 @@ if (els.mapperUploadInput) {
   });
 }
 
+let viewerSave = null;
+
+function resetViewerSave() {
+  viewerSave?.controller.abort();
+  viewerSave = null;
+  els.viewerOpenOrig.removeAttribute('aria-busy');
+  els.viewerSaveStatus.textContent = '';
+}
+
+async function saveViewerOriginal(event) {
+  const button = els.viewerOpenOrig;
+  // The anchor always targets the strict original endpoint. Keep native
+  // downloads for browsers without file sharing and explicit fallback taps.
+  if (viewerSave?.busy || viewerTransitionRunning || !button.hasAttribute('href')) {
+    event.preventDefault();
+    return;
+  }
+  if (!window.isSecureContext || typeof navigator.share !== 'function' || viewerSave?.download) {
+    resetViewerSave();
+    return;
+  }
+  event.preventDefault();
+  const job = viewerSave ||= { controller: new AbortController(), file: null };
+  const status = els.viewerSaveStatus;
+  const retry = !!job.file;
+  job.busy = true;
+  button.setAttribute('aria-busy', 'true');
+  try {
+    if (!job.file) {
+      status.textContent = tr('viewer_preparing');
+      const res = await fetch(button.href, { cache: 'no-store', signal: job.controller.signal });
+      if (!res.ok || !/^attachment/i.test(res.headers.get('content-disposition') || '')) {
+        throw new Error('Original unavailable');
+      }
+      const blob = await res.blob();
+      if (job !== viewerSave) return;
+      if (viewerTransitionRunning) {
+        resetViewerSave();
+        return;
+      }
+      if (!blob.size) throw new Error('Empty original');
+      job.file = _fileFromDownloadResult({ res, blob }, 'original', new Set());
+    }
+    const files = [job.file];
+    if (!_canShareDownloadedFiles(files)) {
+      _downloadFileFromBlob(job.file, job.file.name);
+    } else if (navigator.userActivation?.isActive === false && !retry) {
+      // Safari may expire the tap during a slow download. The next tap
+      // must call share synchronously, using exactly these bytes.
+      status.textContent = tr('viewer_save_ready');
+      return;
+    } else {
+      status.textContent = '';
+      await navigator.share({ files });
+    }
+    if (job === viewerSave) resetViewerSave();
+  } catch (error) {
+    if (job !== viewerSave) return;
+    if (error.name === 'AbortError') {
+      resetViewerSave();
+    } else if (!job.file) {
+      status.textContent = tr('viewer_save_failed');
+    } else if (error.name === 'NotAllowedError' && !retry) {
+      status.textContent = tr('viewer_save_ready');
+    } else {
+      job.file = null;
+      job.download = true;
+      status.textContent = tr('viewer_save_file');
+    }
+  } finally {
+    job.busy = false;
+    if (job === viewerSave) button.removeAttribute('aria-busy');
+  }
+}
+
 function viewerCanDelete(item) {
   return Number.isSafeInteger(Number(item.id)) && Number(item.id) > 0
     && mediaPathPermission(item.rel_path) === 'edit';
@@ -18212,6 +18301,7 @@ function confirmViewerDeletion(item) {
 }
 
 // viewer events
+els.viewerOpenOrig?.addEventListener("click", saveViewerOriginal);
 els.viewerClose && els.viewerClose.addEventListener("click", () => closeViewer());
 els.viewerPrev && els.viewerPrev.addEventListener("click", () => nextViewer(-1));
 els.viewerNext && els.viewerNext.addEventListener("click", () => nextViewer(1));

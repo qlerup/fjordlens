@@ -1,5 +1,6 @@
 import hashlib
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -199,6 +200,49 @@ class DownloadDatesAndSharePermissionsTests(unittest.TestCase):
             )
             conn.commit()
         return share_id
+
+    def test_viewer_saves_exact_source_and_never_uses_converted_fallback(self):
+        photo_id, original = self._add_jpeg('album', 'original.jpg')
+        url = f'/api/photos/{photo_id}/original'
+        self.assertEqual(self.client.get(url).data, original.read_bytes())
+        converted = fjordlens.UPLOAD_DIR / 'converted/album/small.jpg'
+        converted.parent.mkdir(parents=True)
+        converted.write_bytes(b'preview')
+        metadata = {'conversion': {'from_rel_path': 'uploads/originals/album/original.jpg'}}
+        with fjordlens.closing(fjordlens.get_conn()) as conn:
+            conn.execute('UPDATE photos SET rel_path=?, metadata_json=? WHERE id=?',
+                         ('uploads/converted/album/small.jpg', json.dumps(metadata), photo_id))
+            conn.commit()
+        response = self.client.get(url + '?mode=converted&date_mode=today')
+        self.assertEqual(response.data, original.read_bytes())
+        self.assertIn('original.jpg', response.headers['Content-Disposition'])
+        self.assertEqual(response.headers['X-FjordLens-Captured-At'], '2020-01-02T03:04:05+01:00')
+        original.unlink()
+        (original.parent / 'small.heic').write_bytes(b'unrelated file')
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_viewer_legacy_conversion_requires_one_matching_source_of_same_type(self):
+        photo_id, original = self._add_jpeg('album', 'image.jpg')
+        url = f'/api/photos/{photo_id}/original'
+        with fjordlens.closing(fjordlens.get_conn()) as conn:
+            conn.execute('UPDATE photos SET rel_path=? WHERE id=?', ('uploads/converted/album/image.jpg', photo_id))
+            conn.commit()
+        original.with_suffix('.MOV').write_bytes(b'paired video')
+        self.assertEqual(self.client.get(url).data, original.read_bytes())
+        original.with_suffix('.HEIC').write_bytes(b'another image')
+        self.assertEqual(self.client.get(url).status_code, 404)
+        with fjordlens.closing(fjordlens.get_conn()) as conn:
+            conn.execute('UPDATE photos SET metadata_json=? WHERE id=?',
+                         (json.dumps({'converted_from_ext': '.heic'}), photo_id))
+            conn.commit()
+        self.assertEqual(self.client.get(url).data, b'another image')
+        original.with_suffix('.HEIC').unlink()
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_viewer_checks_access_to_both_display_and_source(self):
+        photo_id, original = self._add_jpeg('album', 'original.jpg')
+        with patch.object(fjordlens, '_is_rel_path_allowed_for_current_user', side_effect=[True, False]):
+            self.assertEqual(self.client.get(f'/api/photos/{photo_id}/original').status_code, 404)
 
     def test_single_original_is_byte_identical_and_today_only_changes_copy(self):
         photo_id, source = self._add_jpeg("album", "photo.jpg")
