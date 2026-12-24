@@ -359,6 +359,8 @@ const els = {
   viewerInfoMediaBtn: document.getElementById("viewerInfoMediaBtn"),
   viewerFaceBoxToggleBtn: document.getElementById("viewerFaceBoxToggleBtn"),
   viewerOpenOrig: document.getElementById("viewerOpenOrig"),
+  viewerDelete: document.getElementById("viewerDelete"),
+  viewerDeleteDialog: document.getElementById("viewerDeleteDialog"),
   similarModal: document.getElementById("similarModal"),
   similarModalClose: document.getElementById("similarModalClose"),
   similarModalTitle: document.getElementById("similarModalTitle"),
@@ -1399,6 +1401,12 @@ const I18N = {
     mapper_ctx_select: 'V\u00e6lg',
     mapper_ctx_rename: 'Omd\u00f8b',
     mapper_ctx_delete: 'Slet',
+    viewer_save: 'Gem',
+    viewer_delete_photo: 'Slet billedet?',
+    viewer_delete_video: 'Slet videoen?',
+    viewer_delete_warning: 'Det kan ikke fortrydes.',
+    viewer_deleting: 'Sletter…',
+    viewer_delete_error: 'Filen kunne ikke slettes. Prøv igen.',
     mapper_ctx_choose_thumbnails: 'V\u00e6lg nye thumbnails til mappen',
     mapper_thumb_picker_title: 'V\u00e6lg nye thumbnails',
     mapper_thumb_picker_hint: 'V\u00e6lg 1, 2 eller 4 billeder til mappens forsidebillede.',
@@ -2299,6 +2307,12 @@ const I18N = {
     mapper_ctx_select: 'Select',
     mapper_ctx_rename: 'Rename',
     mapper_ctx_delete: 'Delete',
+    viewer_save: 'Save',
+    viewer_delete_photo: 'Delete photo?',
+    viewer_delete_video: 'Delete video?',
+    viewer_delete_warning: 'This cannot be undone.',
+    viewer_deleting: 'Deleting…',
+    viewer_delete_error: 'Could not delete the file. Try again.',
     mapper_ctx_choose_thumbnails: 'Choose new thumbnails for the folder',
     mapper_thumb_picker_title: 'Choose new thumbnails',
     mapper_thumb_picker_hint: 'Choose 1, 2, or 4 photos for the folder cover.',
@@ -7009,7 +7023,7 @@ function appendCardTo(item, container) {
     // Touch users see the action immediately. Emulated mouse hover on iOS
     // must not reveal new controls and consume the first tap on the photo.
     card.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') infoIcon.style.opacity = '1'; });
-    card.addEventListener('pointerleave', event => { if (event.pointerType === 'mouse') infoIcon.style.opacity = '0'; });
+    card.addEventListener('pointerleave', event => { if (event.pointerType === 'mouse' && isDesktopContextMenuDevice()) infoIcon.style.opacity = '0'; });
     // Place icon above the red dot (assume red dot is at 0,0 or adjust as needed)
     thumb.style.position = 'relative';
     thumb.appendChild(infoIcon);
@@ -7841,7 +7855,7 @@ const viewerZoom = window.FjordLensViewerZoom.create({
   viewer: els.viewer,
   getImage: () => els.viewerImg,
   isEnabled: () => !viewerTransitionRunning && !els.viewer.classList.contains('hidden')
-    && els.viewerImg.style.display !== 'none' && window.matchMedia('(max-width: 760px)').matches,
+    && els.viewerImg.style.display !== 'none' && isMobileViewerLayout(),
   onGestureStart: () => {
     resetViewerTouchState();
     removeViewerSwipePreview();
@@ -8069,6 +8083,7 @@ function finishViewerInfoSlideAnimation() {
 }
 
 function beginViewerInfoButtonSlideOut(offsetX, duration) {
+  if (isMobileViewerLayout()) return false;
   if (!viMediaBtn || !els.viewer || els.viewer.classList.contains('hidden')) return false;
   try {
     positionViewerInfoTrigger(true);
@@ -8227,6 +8242,7 @@ function openViewer(index, preview = null) {
     }
   }
   updateViewerLandscapeClass(it);
+  els.viewer.classList.toggle('viewer-video', !!it.is_video);
   const viewerWasHidden = els.viewer.classList.contains('hidden');
   els.viewer.classList.remove("hidden");
   if (viewerWasHidden) els.viewer.classList.remove('viewer-controls-visible');
@@ -8288,12 +8304,15 @@ function openViewer(index, preview = null) {
 
   // Keep panel + info icon anchored to the active media.
   try { positionViewerInfoPanel(); positionViewerInfoTrigger(); } catch {}
-  if (els.viewerOpenOrig) {
-    const dl = (it.download_url || it.original_url || '');
-    els.viewerOpenOrig.href = dl;
-    els.viewerOpenOrig.download = it.filename || '';
-    els.viewerOpenOrig.style.display = 'inline-block';
-  }
+  els.viewerOpenOrig.href = it.download_url || it.original_url;
+  els.viewerOpenOrig.download = it.filename || '';
+  els.viewerOpenOrig.title = tr('viewer_save');
+  els.viewerOpenOrig.setAttribute('aria-label', els.viewerOpenOrig.title);
+  els.viewerDelete.title = tr('mapper_ctx_delete');
+  els.viewerDelete.setAttribute('aria-label', els.viewerDelete.title);
+  els.viewerDelete.classList.toggle('hidden', !viewerCanDelete(it));
+  // Capture the displayed file, even if a gallery refresh changes the list.
+  els.viewerDelete.onclick = () => confirmViewerDeletion(it);
 }
 function closeViewer() {
   if (!els.viewer) return;
@@ -13222,6 +13241,22 @@ async function deleteSelectedMapperFolders() {
   }
 }
 
+function applyPhotoDeletion(data, batch) {
+  invalidateStoredFolderPreviews(data.preview_folders || (data.removed && data.removed.preview_folders) || []);
+  const deletedIds = new Set((data.deleted_ids || batch).map(Number));
+  for (const id of deletedIds) state.mapperSelectedPhotoIds.delete(id);
+  // Apply confirmed deletions immediately, even when the refresh is slow
+  // or fails. Cancel older reads so they cannot restore deleted cards.
+  photosRequestSequence++;
+  photosAbortController?.abort();
+  galleryDataCache.clear();
+  mapperViews.clear();
+  state.items = (state.items || []).filter(item => !deletedIds.has(Number(item.id)));
+  if (Array.isArray(state.viewerItems)) state.viewerItems = state.viewerItems.filter(item => !deletedIds.has(Number(item.id)));
+  renderGrid();
+  return deletedIds;
+}
+
 async function deleteSelectedMapperPhotos() {
   if (state.mapperDeleteProgress) return;
   const selected = Array.from(state.mapperSelectedPhotoIds || []);
@@ -13236,18 +13271,7 @@ async function deleteSelectedMapperPhotos() {
     const completed = await runMapperDeleteBatches(selected, 'photos',
       photo_ids => requestMapperDeletion('/api/photos/delete', {photo_ids}),
       (data, batch) => {
-        invalidateStoredFolderPreviews(data.preview_folders || (data.removed && data.removed.preview_folders) || []);
-        const deletedIds = new Set(data.deleted_ids || batch);
-        for (const id of deletedIds) state.mapperSelectedPhotoIds.delete(id);
-        // Apply confirmed deletions immediately, even when the refresh is slow
-        // or fails. Cancel older reads so they cannot restore deleted cards.
-        photosRequestSequence++;
-        photosAbortController?.abort();
-        galleryDataCache.clear();
-        mapperViews.clear();
-        state.items = (state.items || []).filter(item => !deletedIds.has(item.id));
-        if (Array.isArray(state.viewerItems)) state.viewerItems = state.viewerItems.filter(item => !deletedIds.has(item.id));
-        renderGrid();
+        const deletedIds = applyPhotoDeletion(data, batch);
         removed += Number((data.removed && data.removed.photos) || 0);
         return batch.filter(id => deletedIds.has(id)).length;
       });
@@ -18136,8 +18160,59 @@ if (els.mapperUploadInput) {
   });
 }
 
+function viewerCanDelete(item) {
+  return Number.isSafeInteger(Number(item.id)) && Number(item.id) > 0
+    && mediaPathPermission(item.rel_path) === 'edit';
+}
+
+function confirmViewerDeletion(item) {
+  if (viewerTransitionRunning || state.mapperDeleteProgress || !viewerCanDelete(item)) return;
+  const dialog = els.viewerDeleteDialog;
+  const cancel = dialog.querySelector('[autofocus]');
+  const remove = dialog.querySelector('.danger');
+  const error = dialog.querySelector('[role="alert"]');
+  dialog.querySelector('h2').textContent = tr(item.is_video ? 'viewer_delete_video' : 'viewer_delete_photo');
+  dialog.querySelector('#viewerDeleteFile').textContent = item.filename || item.rel_path;
+  dialog.querySelector('#viewerDeleteWarning').textContent = tr('viewer_delete_warning');
+  error.textContent = '';
+  cancel.textContent = tr('mapper_cancel');
+  remove.textContent = tr('mapper_ctx_delete');
+  cancel.onclick = () => dialog.close();
+  dialog.oncancel = event => { if (remove.disabled) event.preventDefault(); };
+  remove.onclick = async () => {
+    if (remove.disabled) return;
+    if (!viewerCanDelete(item)) {
+      error.textContent = tr('viewer_delete_error');
+      return;
+    }
+    error.textContent = '';
+    cancel.disabled = remove.disabled = true;
+    remove.textContent = tr('viewer_deleting');
+    const id = Number(item.id);
+    let data;
+    try {
+      data = await requestMapperDeletion('/api/photos/delete', {photo_ids: [id]});
+      if (!Array.isArray(data.deleted_ids) || !data.deleted_ids.includes(id)) throw new Error('Deletion not confirmed');
+    } catch {
+      error.textContent = tr('viewer_delete_error');
+      return;
+    } finally {
+      cancel.disabled = remove.disabled = false;
+      remove.textContent = tr('mapper_ctx_delete');
+    }
+    dialog.close();
+    closeViewer();
+    state.selectedIndex = -1;
+    state.selectedId = null;
+    if (isPersonPhotosContext()) state.photosPageOffset = Math.max(0, state.photosPageOffset - 1);
+    applyPhotoDeletion(data, [id]);
+    if (isPagedGalleryView(state.view)) await loadPhotos(false, true);
+  };
+  dialog.showModal();
+}
+
 // viewer events
-els.viewerClose && els.viewerClose.addEventListener("click", closeViewer);
+els.viewerClose && els.viewerClose.addEventListener("click", () => closeViewer());
 els.viewerPrev && els.viewerPrev.addEventListener("click", () => nextViewer(-1));
 els.viewerNext && els.viewerNext.addEventListener("click", () => nextViewer(1));
 if (els.viewerVideoPlayBtn) {
@@ -18500,7 +18575,7 @@ if (els.viewer) {
     if (!e.touches || e.touches.length !== 1) return;
     if (viewerTransitionRunning) return;
     const target = e.target;
-    if (target && (target.closest('#viewerClose, #viewerInfoMediaBtn, #viewerMenuBtn, #viewerMenu, #viewerInfoBtn, #viewerPrev, #viewerNext, #viewerInfo, #viewerVideoPlayBtn, .btn, a'))) return;
+    if (target?.closest('button, a, #viewerMenu, #viewerInfo')) return;
     const t = e.touches[0];
     if (viewerTouchStartsInNativeVideoControls(target, t)) return;
     viewerTouchStartX = t.clientX;
@@ -18658,6 +18733,7 @@ if (els.viewer) {
 
 window.addEventListener("keydown", (e) => {
   if (!els.viewer || els.viewer.classList.contains("hidden")) return;
+  if (els.viewerDeleteDialog.open) return;
   if (e.key === "Escape") closeViewer();
   if (e.key === "ArrowLeft") nextViewer(-1);
   if (e.key === "ArrowRight") nextViewer(1);
@@ -18799,7 +18875,7 @@ let viewerInfoDragDeltaY = 0;
 let viewerInfoDragStartTime = 0;
 
 function isMobileViewerLayout() {
-  return window.matchMedia('(max-width: 760px)').matches;
+  return window.matchMedia('(max-width: 760px), (pointer: coarse) and (max-height: 540px)').matches;
 }
 
 function toggleViewerControls(forceVisible = null) {
@@ -18859,16 +18935,20 @@ function positionViewerInfoTrigger(force = false) {
   if (!viMediaBtn || (viewerInfoPositionLocked && !force)) return;
   if (!els.viewer || els.viewer.classList.contains('hidden')) return;
   try {
+    if (isMobileViewerLayout()) {
+      viMediaBtn.style.left = viMediaBtn.style.top = viMediaBtn.style.right = '';
+      return;
+    }
     const r = getViewerMediaAnchorRect();
     if (!r) {
-      viMediaBtn.style.left = isMobileViewerLayout() ? '10px' : '62px';
-      viMediaBtn.style.top = isMobileViewerLayout() ? 'calc(env(safe-area-inset-top) + 10px)' : '12px';
+      viMediaBtn.style.left = '62px';
+      viMediaBtn.style.top = '12px';
       viMediaBtn.style.right = 'auto';
       return;
     }
     if (!Number.isFinite(r.left) || !Number.isFinite(r.right) || r.width <= 0 || r.height <= 0) return;
 
-    const pad = isMobileViewerLayout() ? 10 : 8;
+    const pad = 8;
     viMediaBtn.style.left = `${Math.round(r.left + pad)}px`;
     viMediaBtn.style.top = `${Math.round(r.top + pad)}px`;
     viMediaBtn.style.right = 'auto';

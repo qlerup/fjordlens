@@ -81,3 +81,85 @@ class MobileMediaTapBrowserTests(unittest.TestCase):
         self.assertEqual(card.locator('.info-icon-overlay').evaluate('el => el.style.opacity'), '1')
         card.click()
         self.assertTrue(self.page.locator('#viewer').is_visible())
+
+    def test_viewer_icons_and_original_download_follow_the_current_file(self):
+        self.setup_cards('timeline')
+        page = self.page
+        page.evaluate("""async () => {
+            document.getElementById('fjordDesignStylesheet').media = 'all';
+            state.currentUser = {role: 'user', allowed_folders: [
+                {folder_path: 'uploads/Album', permission: 'edit'},
+                {folder_path: 'uploads/Album/Shared', permission: 'upload'},
+            ]};
+            state.items[0].rel_path = 'uploads/originals/Album/photo.jpg';
+            // A blob keeps the download local even when it bypasses page routing.
+            const original = await fetch("/test/thumb.jpg").then(response => response.blob());
+            state.items[0].download_url = URL.createObjectURL(original);
+            state.items[1].rel_path = 'uploads/originals/Album/Shared/video.mp4';
+            openViewer(0);
+        }""")
+        save = page.locator('#viewerOpenOrig')
+        self.assertEqual(save.evaluate('el => getComputedStyle(el).pointerEvents'), 'none')
+        page.touchscreen.tap(185, 390)
+        page.wait_for_function("getComputedStyle(els.viewerOpenOrig).opacity === '1'")
+        for control, right, bottom in [('viewerInfoMediaBtn', False, False), ('viewerClose', True, False),
+                                       ('viewerDelete', False, True), ('viewerOpenOrig', True, True)]:
+            box = page.locator('#' + control).bounding_box()
+            self.assertGreaterEqual(min(box['width'], box['height']), 44)
+            self.assertTrue(0 < (390 - box['x'] - box['width'] if right else box['x']) <= 24)
+            self.assertTrue(0 < (844 - box['y'] - box['height'] if bottom else box['y']) <= 24)
+        with page.expect_download() as download:
+            save.tap()
+        self.assertEqual(download.value.suggested_filename, 'photo.jpg')
+        self.assertEqual(download.value.path().read_bytes(), self.jpeg)
+        page.touchscreen.tap(185, 390)
+        page.wait_for_function("getComputedStyle(els.viewerOpenOrig).opacity === '0'")
+        page.touchscreen.tap(185, 390)
+        page.keyboard.press('ArrowRight')
+        page.wait_for_function('state.selectedIndex === 1 && !viewerTransitionRunning')
+        self.assertFalse(page.locator('#viewerDelete').is_visible())
+        self.assertEqual(save.get_attribute('download'), 'video.mp4')
+        page.set_viewport_size({'width': 844, 'height': 390})
+        self.assertLessEqual(save.bounding_box()['y'] + 48, 390 - 58)
+        page.locator('#viewerInfoMediaBtn').tap()
+        self.assertTrue(page.locator('#viewerInfo').is_visible())
+        page.locator('#viewerClose').tap()
+        self.assertFalse(page.locator('#viewer').is_visible())
+        self.assertFalse(page.evaluate('isViewerInfoPanelOpen()'))
+
+    def test_viewer_delete_requires_confirmation_and_server_success(self):
+        self.setup_cards('timeline')
+        page = self.page
+        requests = []
+
+        def delete(route):
+            requests.append(route.request.post_data_json)
+            if len(requests) == 1:
+                route.fulfill(status=403, json={'ok': False})
+            else:
+                route.fulfill(json={'ok': True, 'deleted_ids': [1]})
+
+        page.route('**/api/photos/delete', delete)
+        page.route('**/api/photos?*', lambda route: route.fulfill(json={'ok': True, 'items': []}))
+        page.evaluate("""() => {
+            state.currentUser = {role: 'admin'};
+            state.mapperSelectedPhotoIds.add(2);
+            openViewer(0);
+        }""")
+        page.touchscreen.tap(180, 400)
+        dialog = page.locator('#viewerDeleteDialog')
+        page.locator('#viewerDelete').tap()
+        self.assertIn('photo.jpg', dialog.inner_text())
+        dialog.locator('button').first.tap()
+        self.assertFalse(dialog.is_visible())
+        self.assertEqual(requests, [])
+        page.locator('#viewerDelete').tap()
+        dialog.locator('.danger').tap()
+        dialog.locator('[role="alert"]').wait_for(state='visible')
+        self.assertTrue(page.locator('#viewer').is_visible())
+        self.assertEqual(page.evaluate('state.items[0].id'), 1)
+        dialog.locator('.danger').tap()
+        page.locator('#viewer').wait_for(state='hidden')
+        self.assertEqual(requests, [{'photo_ids': [1]}, {'photo_ids': [1]}])
+        self.assertTrue(page.evaluate('state.mapperSelectedPhotoIds.has(2)'))
+        self.assertFalse(page.evaluate('state.items.some(item => item.id === 1)'))

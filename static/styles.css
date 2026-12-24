@@ -3210,6 +3210,7 @@ body.view-photoframe .photoframe-header-actions {
 
 /* Viewer slide-out info */
 #viewer {
+  z-index: 20010; /* Above the sidebar, including after rotating a phone. */
   box-sizing: border-box;
 }
 body.viewer-scroll-lock {
@@ -3401,13 +3402,40 @@ body.viewer-scroll-lock {
   border-bottom: 14px solid transparent;
   border-left: 22px solid currentColor;
 }
-#viewerPrev, #viewerNext, #viewerClose, #viewerOpenOrig, #viewerMenu { position: absolute; z-index: 5; }
+#viewerPrev, #viewerNext, .viewer-icon, #viewerMenu { position: absolute; z-index: 5; }
 .viewer-info-media-btn {
   position: absolute;
   z-index: 5;
 }
-#viewerOpenOrig { display: none !important; }
+.viewer-icon svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#viewer .viewer-action { display: none; }
+#viewerDeleteDialog {
+  width: min(360px, calc(100vw - 32px));
+  box-sizing: border-box;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 22px;
+}
+#viewerDeleteDialog::backdrop { background: rgba(0,0,0,.65); }
+#viewerDeleteDialog h2 { font-size: 1.2rem; margin: 0; }
+#viewerDeleteFile { overflow-wrap: anywhere; max-height: 20vh; overflow: auto; }
+#viewerDeleteDialog [role="alert"] { color: var(--danger, #e35858); }
+#viewerDeleteDialog .btn { flex: 1; min-height: 46px; }
 #viewerClose {
+  cursor: pointer;
+  color: #fff;
+  border: 1px solid rgba(255,255,255,0.16);
   width: 42px;
   height: 42px;
   min-width: 42px;
@@ -3419,15 +3447,13 @@ body.viewer-scroll-lock {
   font-size: 1.15rem;
   line-height: 1;
   background: rgba(17, 22, 33, 0.82);
-  border-color: rgba(255,255,255,0.16);
   backdrop-filter: blur(2px);
-}
-#viewerClose {
   left: auto;
   right: 12px;
   top: 12px;
 }
 .viewer-info-media-btn {
+  color: #253038;
   top: 12px;
   width: 24px;
   height: 24px;
@@ -4189,18 +4215,19 @@ body.detail-open .detail-panel {
   .app-shell { grid-template-columns: 230px 1fr; }
   .detail-panel { display: none; }
 }
-@media (max-width: 760px) {
-  #viewer, #shareViewer { overflow: hidden; }
-  #viewerImg, #shareViewerImg { touch-action: none; }
-  .viewer-zoomed #viewerFaceBoxes,
-  .viewer-zoomed .viewer-info-media-btn { visibility: hidden; }
+@media (max-width: 760px), (pointer: coarse) and (max-height: 540px) {
+  /* Keep the wider desktop grid from shrinking the viewer on rotation. */
+  body.viewer-scroll-lock .app-shell { overflow-x: clip; }
   #viewer {
+    --viewer-left: calc(env(safe-area-inset-left, 0px) + 12px);
+    --viewer-right: calc(env(safe-area-inset-right, 0px) + 12px);
+    overflow: hidden;
     background: #000 !important;
   }
-  #viewerImg, #viewerVideo,
-  #shareViewerImg, #shareViewerVideo {
-    width: 100vw !important;
-    height: 100vh !important;
+  #viewerImg { touch-action: none; }
+  #viewer #viewerImg, #viewer #viewerVideo {
+    width: 100% !important;
+    height: 100% !important;
     max-width: none !important;
     max-height: none !important;
     border: none !important;
@@ -4208,97 +4235,52 @@ body.detail-open .detail-panel {
     object-fit: contain;
     background: #000;
   }
-  #shareViewer {
-    background: #000 !important;
-  }
-  #viewerPrev, #viewerNext,
-  #shareViewerPrev, #shareViewerNext {
-    display: none !important;
-  }
-  .video-play-overlay {
-    width: 74px;
-    height: 74px;
-    min-width: 74px;
-  }
-  #viewerClose {
-    top: calc(env(safe-area-inset-top) + 10px);
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    border: none;
-    border-radius: 999px;
-    background: rgba(0, 0, 0, 0.32);
+  #viewerPrev, #viewerNext { display: none !important; }
+  #viewer .viewer-icon, #viewer #viewerFaceBoxToggleBtn {
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,.16);
+    background: rgba(17,26,32,.68);
     color: #fff;
-    box-shadow: none;
-    backdrop-filter: blur(1px);
-  }
-  #shareViewerClose,
-  #shareViewerMenuBtn {
-    top: calc(env(safe-area-inset-top) + 10px);
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    border: none;
-    border-radius: 999px;
-    color: #fff;
-    background: rgba(0, 0, 0, 0.32);
-    box-shadow: none;
-    backdrop-filter: blur(1px);
-  }
-  #shareViewerClose { right: 10px; }
-  #shareViewerMenuBtn { right: 54px; }
-  .share-viewer-title { display: none; }
-  .viewer-info-media-btn {
-    top: calc(env(safe-area-inset-top) + 10px);
-    width: 24px;
-    height: 24px;
-    min-width: 24px;
-    border: none;
-    border-radius: 999px;
-    background: rgba(255,255,255,0.92);
-    box-shadow: 0 1px 4px rgba(0,0,0,0.10);
-    color: #333;
-    backdrop-filter: none;
-  }
-  #viewerInfoMediaBtn { left: 10px; }
-  #viewerFaceBoxToggleBtn { left: 42px; }
-  #viewerClose,
-  .viewer-info-media-btn,
-  #shareViewerClose,
-  #shareViewerMenuBtn {
+    box-shadow: 0 2px 10px rgba(0,0,0,.16);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    cursor: pointer;
+    touch-action: manipulation;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.25s ease;
+    transition: opacity .22s ease;
   }
-  #viewer.viewer-controls-visible #viewerClose,
-  #viewer.viewer-controls-visible .viewer-info-media-btn {
+  #viewer .viewer-icon svg { width: 24px; height: 24px; }
+  #viewer #viewerClose, #viewer .viewer-info-media-btn {
+    top: calc(env(safe-area-inset-top, 0px) + 12px);
+  }
+  #viewer #viewerInfoMediaBtn, #viewer #viewerDelete { left: var(--viewer-left); }
+  #viewer #viewerFaceBoxToggleBtn { left: calc(var(--viewer-left) + 56px); }
+  #viewer #viewerClose, #viewer #viewerOpenOrig { right: var(--viewer-right); }
+  #viewer .viewer-action { bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+  /* Leave the native video scrubber and volume controls unobstructed. */
+  #viewer.viewer-video .viewer-action {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + clamp(58px, 18vh, 96px));
+  }
+  #viewer #viewerDelete { color: #ffaba7; }
+  #viewer.viewer-controls-visible .viewer-icon,
+  #viewer.viewer-controls-visible #viewerFaceBoxToggleBtn,
+  #viewer .viewer-icon:focus-visible {
     opacity: 1;
     pointer-events: auto;
   }
-  #shareViewer.viewer-controls-visible #shareViewerClose,
-  #shareViewer.viewer-controls-visible #shareViewerMenuBtn {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  #viewerMenu {
-    top: calc(env(safe-area-inset-top) + 52px);
-    right: 10px;
-  }
-  #shareViewerMenu {
-    top: calc(env(safe-area-inset-top) + 52px);
-    right: 10px;
-  }
-  .similar-modal-dialog {
-    width: calc(100vw - 12px) !important;
-    max-height: calc(100vh - 16px);
-  }
-  .similar-source-panel {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .similar-source-card {
-    width: min(190px, 54vw);
-    flex-basis: auto;
+  #viewer .viewer-icon:active { background: rgba(45,63,73,.9); }
+  #viewer .viewer-info-media-btn:hover { transform: none; }
+  .viewer-zoomed #viewerFaceBoxes,
+  .viewer-zoomed .viewer-info-media-btn { visibility: hidden; }
+  @media (prefers-reduced-motion: reduce) {
+    #viewer .viewer-icon { transition: none; }
   }
   .viewer-info {
     position: fixed;
@@ -4344,6 +4326,74 @@ body.detail-open .detail-panel {
   .viewer-info .detail-panel {
     border-left: none;
     padding: 12px;
+  }
+}
+
+@media (max-width: 760px) {
+  #shareViewer { overflow: hidden; background: #000 !important; }
+  #shareViewerImg { touch-action: none; }
+  #shareViewerImg, #shareViewerVideo {
+    width: 100vw !important;
+    height: 100vh !important;
+    max-width: none !important;
+    max-height: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    object-fit: contain;
+    background: #000;
+  }
+  #shareViewerPrev, #shareViewerNext { display: none !important; }
+  .video-play-overlay {
+    width: 74px;
+    height: 74px;
+    min-width: 74px;
+  }
+  #shareViewerClose,
+  #shareViewerMenuBtn {
+    top: calc(env(safe-area-inset-top) + 10px);
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    border: none;
+    border-radius: 999px;
+    color: #fff;
+    background: rgba(0, 0, 0, 0.32);
+    box-shadow: none;
+    backdrop-filter: blur(1px);
+  }
+  #shareViewerClose { right: 10px; }
+  #shareViewerMenuBtn { right: 54px; }
+  .share-viewer-title { display: none; }
+  #shareViewerClose,
+  #shareViewerMenuBtn {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s ease;
+  }
+  #shareViewer.viewer-controls-visible #shareViewerClose,
+  #shareViewer.viewer-controls-visible #shareViewerMenuBtn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  #viewerMenu {
+    top: calc(env(safe-area-inset-top) + 52px);
+    right: 10px;
+  }
+  #shareViewerMenu {
+    top: calc(env(safe-area-inset-top) + 52px);
+    right: 10px;
+  }
+  .similar-modal-dialog {
+    width: calc(100vw - 12px) !important;
+    max-height: calc(100vh - 16px);
+  }
+  .similar-source-panel {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .similar-source-card {
+    width: min(190px, 54vw);
+    flex-basis: auto;
   }
   .app-shell { grid-template-columns: 1fr; }
   /* Sidebar becomes slide-in drawer */

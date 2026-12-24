@@ -1037,8 +1037,19 @@
     </button>
   </nav>
 
+  <dialog id="viewerDeleteDialog" aria-labelledby="viewerDeleteTitle" aria-describedby="viewerDeleteFile viewerDeleteWarning">
+    <h2 id="viewerDeleteTitle">Slet fil?</h2>
+    <p id="viewerDeleteFile" dir="auto"></p>
+    <p id="viewerDeleteWarning">Det kan ikke fortrydes.</p>
+    <p role="alert"></p>
+    <div class="actions">
+      <button type="button" class="btn" autofocus>Annuller</button>
+      <button type="button" class="btn danger">Slet</button>
+    </div>
+  </dialog>
+
   <!-- Media viewer modal -->
-  <div id="viewer" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;z-index:9999;">
+  <div id="viewer" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,0.85);display:flex;align-items:center;justify-content:center;">
     <button id="viewerPrev" class="btn" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);">⟨</button>
     <img id="viewerImg" alt="" decoding="async" fetchpriority="high" style="max-width:92vw;max-height:90vh;border-radius:12px;border:1px solid rgba(255,255,255,0.2);display:none;" />
     <video id="viewerVideo" controls playsinline webkit-playsinline preload="metadata" style="max-width:92vw;max-height:90vh;border-radius:12px;border:1px solid rgba(255,255,255,0.2);display:none;"></video>
@@ -1046,11 +1057,12 @@
       <span class="video-play-overlay-icon" aria-hidden="true"></span>
     </button>
     <button id="viewerNext" class="btn" style="position:absolute;right:12px;top:50%;transform:translateY(-50%);">⟩</button>
-    <button id="viewerClose" class="btn" type="button" title="Luk" aria-label="Luk" style="position:absolute;right:12px;top:12px;">×</button>
-    <button id="viewerInfoMediaBtn" class="viewer-info-media-btn" type="button" title="Vis info" aria-label="Vis info">
-      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="10" cy="10" r="10" fill="#fff"/>
-        <text x="10" y="15" text-anchor="middle" font-size="13" fill="#333" font-family="Arial" font-weight="bold">i</text>
+    <button id="viewerClose" class="viewer-icon" type="button" title="Luk" aria-label="Luk">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
+    </button>
+    <button id="viewerInfoMediaBtn" class="viewer-icon viewer-info-media-btn" type="button" title="Vis info" aria-label="Vis info">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="9.25"/><path d="M11 11h1v5h1M12 7.5v.1"/>
       </svg>
     </button>
     <button id="viewerFaceBoxToggleBtn" class="viewer-info-media-btn hidden" type="button" title="Vis/skjul ansigtsboks (hold mellemrum)" aria-label="Vis/skjul ansigtsboks">
@@ -1059,7 +1071,16 @@
         <rect x="5.5" y="5.5" width="9" height="9" rx="1" fill="none" stroke="#333" stroke-width="1.4"/>
       </svg>
     </button>
-    <a id="viewerOpenOrig" class="btn" target="_blank" rel="noopener" style="position:absolute;left:12px;top:12px;">Åbn original</a>
+    <a id="viewerOpenOrig" class="viewer-icon viewer-action" download title="Gem" aria-label="Gem">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 3v12m-5-5 5 5 5-5M3 15v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4"/>
+      </svg>
+    </a>
+    <button id="viewerDelete" class="viewer-icon viewer-action hidden" type="button" title="Slet" aria-label="Slet">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 6h18M9 6V3h6v3M5.5 6l1 13a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7"/>
+      </svg>
+    </button>
     <!-- Slide-out info panel inside viewer -->
     <aside id="viewerInfo" class="viewer-info hidden">
       <div id="viewerInfoGrab" class="viewer-info-grab" aria-hidden="true">
