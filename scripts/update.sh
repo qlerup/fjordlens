@@ -418,11 +418,11 @@ if [ ! -d .git ]; then
 	exit 1
 fi
 
-dirty="$(git status --porcelain --untracked-files=no)"
+dirty="$(git --no-optional-locks status --porcelain --untracked-files=no)"
 if [ -n "$dirty" ]; then
 	echo "Fejl: der er lokale tracked aendringer i $APP_DIR."
 	echo "Commit/stash dem foerst, eller ret mappen manuelt foer update koeres igen."
-	git status --short --untracked-files=no
+	git --no-optional-locks status --short --untracked-files=no
 	exit 1
 fi
 

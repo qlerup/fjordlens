@@ -260,7 +260,8 @@ def git_info(fetch: bool = False) -> Dict[str, Any]:
     try:
         branch = current_branch()
         current = cmd_output(["git", "rev-parse", "HEAD"], timeout=20)
-        dirty = cmd_output(["git", "status", "--porcelain", "--untracked-files=no"], timeout=20)
+        # FjordHub may be updating this same checkout during a background check.
+        dirty = cmd_output(["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=no"], timeout=20)
         fetch_error = ""
         if fetch:
             fetched = run_cmd(["git", "fetch", "origin", branch], timeout=180)
