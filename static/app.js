@@ -18120,6 +18120,7 @@ document.addEventListener('keydown', (e) => {
   if (els.mapperDownloadModal && !els.mapperDownloadModal.classList.contains('hidden')) closeDownloadModal();
 });
 els.mapperCancelBtn && els.mapperCancelBtn.addEventListener('click', () => setMapperEditMode(false));
+bindFolderBackSwipe(els.mapperUpBtn, () => state.view === 'mapper' && !state.mapperEditMode && state.mapperPath);
 els.mapperUpBtn && els.mapperUpBtn.addEventListener('click', async () => {
   const cur = String(state.mapperPath || '');
   if (!cur) return;

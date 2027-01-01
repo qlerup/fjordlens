@@ -651,7 +651,7 @@ function updateDeleteButton() {
   if (els.pathBackTop) {
     const showBack = !!String(state.currentPath || '').trim();
     els.pathBackTop.style.display = showBack ? '' : 'none';
-    els.pathBackTop.disabled = !!state.selectMode;
+    els.pathBackTop.disabled = !showBack || !!state.selectMode;
     els.pathBackTop.textContent = t('back');
   }
 }
@@ -2481,6 +2481,7 @@ if (els.downloadBtn) {
     openShareDownloadModal(Array.from(state.selected || []));
   });
 }
+bindFolderBackSwipe(els.pathBackTop, () => state.currentPath);
 if (els.pathBackTop) {
   els.pathBackTop.addEventListener('click', (e) => {
     e.preventDefault();

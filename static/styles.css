@@ -5644,3 +5644,29 @@ dialog.person-edit-dialog::backdrop { background:rgba(0,0,0,.65); }
 .gallery-view-choice { display: inline-flex; align-items: center; gap: 10px; margin: 6px 0 12px; font-size: .85rem; color: var(--muted); }
 .gallery-view-choice .select { width: auto; min-width: 132px; max-width: 100%; }
 .gallery-view-choice.hidden { display: none; }
+
+@media (max-width: 760px) {
+  html:has(body.view-mapper #mapperUpBtn:enabled),
+  html:has(body.share-page #sharePathBackTop:enabled) {
+    overscroll-behavior-x: contain;
+  }
+  /* Clip horizontal overflow without creating a scroll container above the sticky toolbar. */
+  body.view-mapper, body.view-mapper .main,
+  body.share-page, body.share-page .main {
+    overflow-x: clip;
+  }
+  .mapper-tools:has(#mapperUpBtn:enabled),
+  .share-page .topbar:has(#sharePathBackTop:enabled) {
+    position: sticky;
+    top: env(safe-area-inset-top, 0px);
+    z-index: 8;
+  }
+  .mapper-tools-row #mapperCurrentPath {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mapper-tools-row #mapperUpBtn { min-height: 44px; }
+}

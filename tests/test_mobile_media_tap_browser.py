@@ -43,6 +43,33 @@ class MobileMediaTapBrowserTests(unittest.TestCase):
             openViewer = (...args) => { openedItems.push(args[0]); originalOpenViewer(...args); };
         }""", view)
 
+    def test_folder_back_stays_visible_and_only_accepts_right_swipes_from_edge(self):
+        page = self.page
+        page.evaluate("setView('mapper')")
+        page.evaluate("navigateMapperPath('Album/Second')")
+        page.evaluate("window.scrollTo(0, 1200)")
+        page.wait_for_function("scrollY >= 1000")
+        back = page.locator('#mapperUpBtn')
+        self.assertTrue(0 <= back.bounding_box()['y'] < 80)
+
+        session = self.context.new_cdp_session(page)
+
+        def swipe(x, dx, dy):
+            for kind, step in [('touchStart', 0), ('touchMove', 0.5), ('touchMove', 1), ('touchEnd', None)]:
+                points = [] if step is None else [dict(x=x + dx * step, y=400 + dy * step)]
+                session.send('Input.dispatchTouchEvent', dict(type=kind, touchPoints=points))
+
+        swipe(100, 120, 0)
+        swipe(5, 35, 0)
+        swipe(5, 90, -180)
+        self.assertEqual(page.evaluate('state.mapperPath'), 'Album/Second')
+        swipe(5, 120, 4)
+        page.wait_for_function("state.mapperPath === 'Album' && scrollY === 0")
+        page.evaluate("window.scrollTo(0, 1200)")
+        back.tap()
+        page.wait_for_function("state.mapperPath === '' && scrollY === 0")
+        self.assertTrue(back.is_disabled())
+
     def test_one_tap_opens_each_photo_and_video_in_folders_and_timeline(self):
         for view in ('mapper', 'timeline'):
             self.setup_cards(view)
