@@ -5645,21 +5645,24 @@ dialog.person-edit-dialog::backdrop { background:rgba(0,0,0,.65); }
 .gallery-view-choice .select { width: auto; min-width: 132px; max-width: 100%; }
 .gallery-view-choice.hidden { display: none; }
 
+.folder-back-slot { display: none; }
+
 @media (max-width: 760px) {
-  html:has(body.view-mapper #mapperUpBtn:enabled),
-  html:has(body.share-page #sharePathBackTop:enabled) {
-    overscroll-behavior-x: contain;
+  .folder-back-slot:has(+ .floating-back:enabled) { display: block; }
+  .mapper-tools-row .folder-back-slot { margin-left: auto; order: 3; }
+  /* A backdrop filter would anchor the fixed button to the toolbar. */
+  .mapper-tools:has(#mapperUpBtn.floating-back:enabled) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
-  /* Clip horizontal overflow without creating a scroll container above the sticky toolbar. */
-  body.view-mapper, body.view-mapper .main,
-  body.share-page, body.share-page .main {
-    overflow-x: clip;
-  }
-  .mapper-tools:has(#mapperUpBtn:enabled),
-  .share-page .topbar:has(#sharePathBackTop:enabled) {
-    position: sticky;
-    top: env(safe-area-inset-top, 0px);
+  #mapperUpBtn.floating-back:enabled,
+  #sharePathBackTop.floating-back:enabled {
+    position: fixed;
+    top: calc(env(safe-area-inset-top, 0px) + 10px);
+    right: calc(env(safe-area-inset-right, 0px) + 16px);
     z-index: 8;
+    background: var(--panel);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, .28);
   }
   .mapper-tools-row #mapperCurrentPath {
     flex: 1;

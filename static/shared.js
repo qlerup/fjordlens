@@ -2481,7 +2481,7 @@ if (els.downloadBtn) {
     openShareDownloadModal(Array.from(state.selected || []));
   });
 }
-bindFolderBackSwipe(els.pathBackTop, () => state.currentPath);
+bindFloatingFolderBack(els.pathBackTop);
 if (els.pathBackTop) {
   els.pathBackTop.addEventListener('click', (e) => {
     e.preventDefault();

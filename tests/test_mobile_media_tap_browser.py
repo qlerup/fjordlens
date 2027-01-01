@@ -43,29 +43,21 @@ class MobileMediaTapBrowserTests(unittest.TestCase):
             openViewer = (...args) => { openedItems.push(args[0]); originalOpenViewer(...args); };
         }""", view)
 
-    def test_folder_back_stays_visible_and_only_accepts_right_swipes_from_edge(self):
+    def test_only_folder_back_floats_and_edge_swipe_does_not_navigate(self):
         page = self.page
         page.evaluate("setView('mapper')")
-        page.evaluate("navigateMapperPath('Album/Second')")
+        page.evaluate("navigateMapperPath('Album')")
         page.evaluate("window.scrollTo(0, 1200)")
-        page.wait_for_function("scrollY >= 1000")
+        page.wait_for_function("scrollY >= 1000 && mapperUpBtn.classList.contains('floating-back')")
         back = page.locator('#mapperUpBtn')
         self.assertTrue(0 <= back.bounding_box()['y'] < 80)
+        self.assertLess(page.locator('#mapperTools').evaluate('el => el.getBoundingClientRect().bottom'), 0)
 
         session = self.context.new_cdp_session(page)
-
-        def swipe(x, dx, dy):
-            for kind, step in [('touchStart', 0), ('touchMove', 0.5), ('touchMove', 1), ('touchEnd', None)]:
-                points = [] if step is None else [dict(x=x + dx * step, y=400 + dy * step)]
-                session.send('Input.dispatchTouchEvent', dict(type=kind, touchPoints=points))
-
-        swipe(100, 120, 0)
-        swipe(5, 35, 0)
-        swipe(5, 90, -180)
-        self.assertEqual(page.evaluate('state.mapperPath'), 'Album/Second')
-        swipe(5, 120, 4)
-        page.wait_for_function("state.mapperPath === 'Album' && scrollY === 0")
-        page.evaluate("window.scrollTo(0, 1200)")
+        for kind, x in [('touchStart', 5), ('touchMove', 65), ('touchMove', 125), ('touchEnd', None)]:
+            points = [] if x is None else [dict(x=x, y=400)]
+            session.send('Input.dispatchTouchEvent', dict(type=kind, touchPoints=points))
+        self.assertEqual(page.evaluate('state.mapperPath'), 'Album')
         back.tap()
         page.wait_for_function("state.mapperPath === '' && scrollY === 0")
         self.assertTrue(back.is_disabled())
